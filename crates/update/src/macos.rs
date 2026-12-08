@@ -61,12 +61,29 @@ fn verify_bundle(bundle: &Path, version: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// LaunchServices registers the bundle this test installs, and the record outlives the temporary folder: every
+    /// deploy's smoke run left another app in Launchpad and Open With. Unregisters it when the test ends, passed or not.
+    struct Unregister<'a>(&'a Path);
+
+    impl Drop for Unregister<'_> {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new(
+                "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
+            )
+            .arg("-u")
+            .arg(self.0)
+            .status();
+        }
+    }
     #[test]
     #[ignore = "Requires a packaged Grid DMG in GRID_UPDATE_SMOKE_PACKAGE"]
     fn native_dmg_roundtrip_and_failed_restart_restore_the_old_bundle() {
         let package = std::env::var_os("GRID_UPDATE_SMOKE_PACKAGE").map(std::path::PathBuf::from).expect("DMG path");
         let root = tempfile::tempdir().unwrap();
         let bundle = root.path().join("Grid.app");
+        // Declared after `root`, so it runs before the folder is removed.
+        let _unregister = Unregister(&bundle);
         std::fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
         std::fs::write(bundle.join("Contents/Info.plist"), r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>io.github.jeongeee.grid</string><key>CFBundleShortVersionString</key><string>0.0.1</string></dict></plist>"#).unwrap();
         std::fs::write(bundle.join("Contents/MacOS/Grid"), "old payload").unwrap();
