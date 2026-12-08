@@ -46,7 +46,7 @@ fn package(anchors: &str) -> Vec<u8> {
         let mut f = zip.by_index(i).unwrap();
         let mut data = Vec::new();
         std::io::Read::read_to_end(&mut f, &mut data).unwrap();
-        parts.push((f.name().to_owned(), data));
+        parts.push((f.name().unwrap().into_owned(), data));
     }
     // Original synthetic bytes: the importer preserves media without decoding it.
     parts.push(("xl/media/image1.gif".into(), b"GIF89a synthetic dot".to_vec()));
@@ -102,8 +102,12 @@ fn too_many_anchors_are_reported_without_retaining_a_partial_drawing() {
 fn streaming_does_not_remove_the_node_bound_inside_one_anchor() {
     let anchors = anchor(1) + "<xdr:oneCellAnchor><xdr:sp>" + &"<a:p/>".repeat(1_000_001) + "</xdr:sp></xdr:oneCellAnchor>";
     let (wb, report) = read_xlsx(&package(&anchors)).unwrap();
-    assert!(wb.sheet(0).unwrap().images.is_empty());
-    assert!(report.warnings.iter().any(|w| w.contains("more than 1000000 elements")), "{:?}", report.warnings);
+    // The node bound still holds: the oversized shape is dropped whole and counted, while the
+    // parser (since upstream's bounded streaming) keeps reading the rest of the drawing.
+    let sheet = wb.sheet(0).unwrap();
+    assert_eq!(sheet.images.len(), 1, "the well-formed picture before it is kept");
+    assert!(sheet.shapes.is_empty(), "the shape past the bound is left out");
+    assert!(report.warnings.iter().any(|w| w.contains("left out of xl/drawings/drawing1.xml")), "{:?}", report.warnings);
 }
 
 #[test]

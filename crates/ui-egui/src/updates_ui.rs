@@ -72,7 +72,7 @@ pub(crate) fn start(app: &mut SheetApp, manual: bool) {
 
 fn check_and_download(stop: &Stop, send: &dyn Fn(Message)) -> Result<Option<Prepared>, String> {
     let http = craft_update::Http::new("Grid/Update")?;
-    let Some(release) = craft_update::check_for_update(&crate::UPDATE_APP, &http, VERSION)? else { return Ok(None) };
+    let Some(release) = craft_update::check_for_update(&crate::UPDATE_APP, &http, VERSION).map_err(|e| e.to_string())? else { return Ok(None) };
     let target = match Target::current() {
         Ok(target) => target,
         Err(reason) => {
@@ -271,6 +271,9 @@ pub(crate) fn start_pending_update(app: &mut SheetApp) {
     }
 }
 
+/// One frame of the update flow, before the dialog host runs: answers the result dialog closed in
+/// the last pass, drives the startup prompt, and keeps the result dialog open and current while the
+/// updater has something to report.
 pub(crate) fn show(app: &mut SheetApp, ctx: &egui::Context) {
     // Finish in-place drafts before introducing a modal: outside clicks and Escape settle
     // text-box drafts before the sheet UI runs, so a prompt must not cover an active draft.

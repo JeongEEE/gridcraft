@@ -48,10 +48,11 @@ pub fn extract_portable(package: &Path, output: &Path, version: &str) -> Result<
     // Windows treats backslashes, device names and alternate streams as special paths too.
     for i in 0..zip.len() {
         let entry = zip.by_index(i).map_err(err)?;
-        if entry.is_dir() && entry.name() == root {
+        let entry_name = entry.name().map_err(err)?;
+        if entry.is_dir() && entry_name == root {
             continue;
         }
-        let name = entry.name().strip_prefix(&root).ok_or("Unexpected update archive root.")?;
+        let name = entry_name.strip_prefix(&root).ok_or("Unexpected update archive root.")?;
         total = total.checked_add(entry.size()).ok_or("Update archive is too large.")?;
         if !safe_name(name)
             || !shipped_name(name)

@@ -116,6 +116,8 @@ echo "==> assembling $APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Executable and icon carry the display name (CFBundleExecutable / CFBundleIconFile).
 cp "$WORK/bin/gridcraft" "$APP/Contents/MacOS/Grid"
+# The CLI too, beside the app (upstream ships it inside the bundle as well).
+cp "$WORK/bin/gridcraft-cli" "$APP/Contents/MacOS/grid-cli"
 cp "$ROOT/assets/app-icon/gridcraft.icns" "$APP/Contents/Resources/Grid.icns"
 # Bundled dependency font notices are installed before the app is signed.
 cp "$ROOT/NOTICE" "$ROOT/ATTRIBUTION.md" "$ROOT/LICENSE-MIT" "$ROOT/LICENSE-APACHE" "$APP/Contents/Resources/"
@@ -128,7 +130,8 @@ plutil -lint "$APP/Contents/Info.plist"
 printf 'APPL????' >"$APP/Contents/PkgInfo"
 
 # Sign inside-out: nested code first, then the bundle itself (no --deep on the final signature).
-# Today the only nested code is the main executable; frameworks/helpers would be signed here too.
+# The bundled CLI is nested executable code; sign it before sealing the app bundle.
+sign --options runtime --identifier io.github.jeongeee.grid-cli "$APP/Contents/MacOS/grid-cli"
 sign --options runtime --entitlements "$HERE/entitlements.plist" "$APP/Contents/MacOS/Grid"
 sign --options runtime --entitlements "$HERE/entitlements.plist" "$APP"
 codesign --verify --strict --deep --verbose=2 "$APP"
@@ -199,5 +202,15 @@ ditto -c -k --keepParent "$CLI_DIR" "$CLI_ZIP"
 if [[ "$NOTARIZE" = 1 ]]; then notarize "$CLI_ZIP"; fi
 
 "$WORK/bin/gridcraft-cli" --version
+
+# Grid fork: leave no app bundle behind once the DMG holds it. LaunchServices registers any
+# Grid.app it sees, so the work copies here showed up beside /Applications/Grid.app (Open With,
+# Spotlight, Launchpad) after every deploy.
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+for bundle in "$APP" "$STAGE/Grid.app"; do
+  if [[ -x "$LSREGISTER" && -d "$bundle" ]]; then "$LSREGISTER" -u "$bundle" >/dev/null 2>&1 || true; fi
+done
+rm -rf "$APP" "$STAGE"
+
 echo "==> done"
 ls -lh "$DMG" "$CLI_ZIP"

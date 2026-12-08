@@ -15,8 +15,11 @@ pub(super) fn about(ui: &mut egui::Ui, d: &mut Dialog) {
         "Contributors" => crate::credits::contributors_ui(ui),
         "Models" => crate::credits::models_ui(ui),
         _ => {
-            ui.heading("Grid");
-            ui.label(crate::widgets::tr_fill(ui, "Version {version}", &[("version", env!("CARGO_PKG_VERSION"))]));
+            ui.heading(crate::channel::name());
+            ui.label(crate::widgets::tr_fill(ui, "Version {version}", &[("version", crate::channel::version())]));
+            if let Some(commit) = crate::channel::commit() {
+                ui.label(egui::RichText::new(format!("Built from {commit}")).small());
+            }
             ui.add_space(4.0);
             ui.label(crate::widgets::tr(ui, "A personal spreadsheet based on GridCraft by the ArtCraft team."));
             ui.hyperlink_to(crate::widgets::tr(ui, "Grid releases and source"), "https://github.com/JeongEEE/gridcraft");

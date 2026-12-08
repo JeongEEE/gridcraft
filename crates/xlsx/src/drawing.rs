@@ -134,6 +134,23 @@ fn mime_for(name: &str) -> &'static str {
 /// A single anchor still has the usual XML node/depth limits; package byte limits also apply.
 const MAX_DRAWING_ANCHORS: usize = 100_000;
 
+/// The children a drawing anchor may hold (ECMA-376 `CT_TwoCellAnchor` and its siblings), one of
+/// each; the streamed parse drops and counts any past that.
+const ANCHOR_CHILDREN: &[(&str, usize)] = &[
+    ("from", 1),
+    ("to", 1),
+    ("pos", 1),
+    ("ext", 1),
+    ("sp", 1),
+    ("grpSp", 1),
+    ("graphicFrame", 1),
+    ("cxnSp", 1),
+    ("pic", 1),
+    ("contentPart", 1),
+    ("AlternateContent", 1),
+    ("clientData", 1),
+];
+
 pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(), IoError> {
     let bytes = match cx.pkg.read(part) {
         Ok(Some(bytes)) => bytes,
@@ -164,18 +181,22 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
         }
         read_drawing_anchor(cx, part, sheet, a, count, &by_id, &mut media)
     };
-    let result =
-        xml::parse_streaming(&bytes, &["oneCellAnchor", "twoCellAnchor", "absoluteAnchor"], &mut |a| anchor(cx, sheet, &a)).and_then(|root| {
-            // Anchors wrapped in a top-level markup-compatibility block stay in the tree (only
-            // bare anchors stream): read those of its first choice, else its fallback, after the
-            // others, as craft-xlsx's `Drawing::alternate_anchors` does.
-            for ac in root.kids("AlternateContent") {
-                for a in ac.child("Choice").or_else(|| ac.child("Fallback")).map(|b| b.children.as_slice()).unwrap_or_default() {
-                    anchor(cx, sheet, a)?;
-                }
+    let how = xml::Streaming { split: &["oneCellAnchor", "twoCellAnchor", "absoluteAnchor"], children: ANCHOR_CHILDREN };
+    let result = xml::parse_streaming(&bytes, how, &mut |a| anchor(cx, sheet, &a)).map_err(|f| f.error).and_then(|streamed| {
+        if streamed.dropped > 0 {
+            cx.warn(format!("{} elements past an anchor's allowance were left out of {part}", streamed.dropped));
+        }
+        let root = streamed.root;
+        // Anchors wrapped in a top-level markup-compatibility block stay in the tree (only
+        // bare anchors stream): read those of its first choice, else its fallback, after the
+        // others, as craft-xlsx's `Drawing::alternate_anchors` does.
+        for ac in root.kids("AlternateContent") {
+            for a in ac.child("Choice").or_else(|| ac.child("Fallback")).map(|b| b.children.as_slice()).unwrap_or_default() {
+                anchor(cx, sheet, a)?;
             }
-            Ok(())
-        });
+        }
+        Ok(())
+    });
     if let Err(e) = result {
         // Preserve optional_xml's all-or-nothing behaviour: a late XML error must not leave
         // an incomplete drawing, or remove objects from earlier drawings on this sheet.
@@ -257,10 +278,25 @@ fn read_drawing_anchor(
                     let target = rel.target.clone();
                     if let Some(cx_xml) = cx.optional_xml(&target)? {
                         let chartex = uri.contains("chartex");
-                        match if chartex { crate::chartex::read_chartex(&cx_xml) } else { crate::chart::read_chart(&cx_xml) } {
-                            Some(mut ch) => {
+                        let was_exceeded = cx.chart_budget.exceeded;
+                        let read = if chartex {
+                            crate::chartex::read_chartex(&cx_xml).map(|c| (c, Vec::new()))
+                        } else {
+                            crate::chart::read_chart_with_budget(&cx_xml, &mut cx.chart_budget)
+                        };
+                        match read {
+                            Some((mut ch, caches)) => {
                                 ch.id = cx.next_object_id();
                                 ch.anchor = anchor;
+                                if !was_exceeded && cx.chart_budget.exceeded {
+                                    cx.warn("cached chart points were dropped after the workbook's chart import budget was exceeded");
+                                }
+                                if !caches.is_empty() {
+                                    cx.pivot_charts.push((ch.id, caches));
+                                }
+                                if !chartex {
+                                    cx.chart_parts.push((ch.id, target.clone()));
+                                }
                                 sheet.charts.push(ch);
                             }
                             None => cx.warn(format!("chart {target} has no supported plot and was skipped")),
@@ -324,15 +360,19 @@ fn read_shape(obj: &El, anchor: Anchor) -> Option<Shape> {
     let descr = obj.path(&["nvSpPr", "cNvPr"]).and_then(|c| c.attr("descr")).unwrap_or("");
     let tb = obj.child("txBody");
     let has_math = tb.is_some_and(|tb| crate::omml::find_math(tb, 0).is_some());
+    // The description's source is GridCraft's own only while its marker matches; the saved frame
+    // ink belongs to that body alone, not to Office Math another application rewrote.
+    let mut own = false;
     let source = match (has_math, described_source(descr)) {
         (_, Some((marker, src))) if tb.is_some_and(|tb| crate::omml::body_marker(tb) == marker && (has_math || holds_written_text(tb, src))) => {
+            own = true;
             Some(src.to_string())
         }
         (true, _) => tb.and_then(crate::omml::equation_source),
         (false, _) => None,
     };
     if let Some(text) = source {
-        let ink = obj.child("txBody").and_then(|tb| first_run_color(tb, 0)).unwrap_or_default();
+        let ink = equation_ink(tb, &text, own, has_math);
         return Some(Shape {
             id: 0,
             kind: ShapeKind::Equation,
@@ -409,6 +449,66 @@ fn described_source(descr: &str) -> Option<(&str, &str)> {
     (rest.as_bytes().get(16) == Some(&b':') && marker.bytes().all(|b| b.is_ascii_hexdigit()) && !src.trim().is_empty()).then_some((marker, src))
 }
 
+/// The colour an equation's frame carries (its "ink": the colour of everything the source does
+/// not colour itself). GridCraft saves it on its own Office Math paragraph's `a:endParaRPr`;
+/// another writer's paragraph-end formatting is not that convention, so its first run's colour
+/// stands in, as do the runs of a body without Office Math (one colour throughout: the plain-text
+/// box of an equation outside the subset). The runs of GridCraft's own Office Math cannot stand
+/// in when the source colours some of them (`{\color{green}a}+d` would read back green), so such
+/// a source with no saved ink reads as Automatic, unless every run carries the same colour: that
+/// is how earlier versions saved an explicit ink (on each run, with no paragraph-end fill).
+fn equation_ink(tb: Option<&El>, source: &str, own: bool, has_math: bool) -> Color {
+    let Some(tb) = tb else { return Color::default() };
+    if own && has_math {
+        if let Some(c) = tb.kids("p").find_map(|p| p.child("endParaRPr")).and_then(|e| e.child("solidFill")).and_then(dml_color) {
+            return c;
+        }
+        if source.contains("\\color") || source.contains("\\textcolor") {
+            return uniform_run_color(tb).unwrap_or_default();
+        }
+    }
+    first_run_color(tb, 0).unwrap_or_default()
+}
+
+/// The colour every run under `e` carries, or `None` when there is no run, a run has no fill or
+/// the runs differ.
+fn uniform_run_color(e: &El) -> Option<Color> {
+    let mut found: Option<Color> = None;
+    let mut mixed = false;
+    collect_run_colors(e, 0, &mut found, &mut mixed);
+    if mixed { None } else { found }
+}
+
+fn collect_run_colors(e: &El, depth: usize, found: &mut Option<Color>, mixed: &mut bool) {
+    if depth > 12 || *mixed {
+        return;
+    }
+    if e.name == "rPr" {
+        // Office Math's own run style (`m:rPr`: bold, plain, script) sits beside the DrawingML one
+        // that carries the fill, and the parser drops the prefix that tells them apart
+        if is_math_run_style(e) {
+            return;
+        }
+        match (e.child("solidFill").and_then(dml_color), *found) {
+            (None, _) => *mixed = true,
+            (Some(c), None) => *found = Some(c),
+            (Some(c), Some(f)) if c != f => *mixed = true,
+            _ => {}
+        }
+        return;
+    }
+    for c in &e.children {
+        collect_run_colors(c, depth + 1, found, mixed);
+    }
+}
+
+/// Whether `e` is an Office Math `m:rPr` (only style children such as `m:sty`), not the DrawingML
+/// `a:rPr` of the run, which holds the fill and the font.
+fn is_math_run_style(e: &El) -> bool {
+    const MATH_STYLE: [&str; 6] = ["nor", "sty", "scr", "lit", "aln", "brk"];
+    !e.children.is_empty() && e.children.iter().all(|c| MATH_STYLE.contains(&c.name.as_str()))
+}
+
 /// The colour of the first run (DrawingML `rPr` with a fill) under `e`.
 fn first_run_color(e: &El, depth: usize) -> Option<Color> {
     if depth > 12 {
@@ -469,7 +569,7 @@ fn write_equation(s: &mut String, sh: &Shape, id: usize, theme: &Theme) {
     match gridcraft_math::to_omml(&sh.text, size_pt, sh.line.resolve(theme)) {
         Ok(omml) => {
             let math = format!(
-                "<a:p><a:pPr algn=\"ctr\"/><a14:m><m:oMathPara xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:oMathParaPr><m:jc m:val=\"centerGroup\"/></m:oMathParaPr>{omml}</m:oMathPara></a14:m><a:endParaRPr lang=\"en-US\" sz=\"{sz}\"/></a:p>"
+                "<a:p><a:pPr algn=\"ctr\"/><a14:m><m:oMathPara xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:oMathParaPr><m:jc m:val=\"centerGroup\"/></m:oMathParaPr>{omml}</m:oMathPara></a14:m><a:endParaRPr lang=\"en-US\" sz=\"{sz}\">{fill}</a:endParaRPr></a:p>"
             );
             let _ = write!(
                 s,
