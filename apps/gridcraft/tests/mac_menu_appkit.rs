@@ -37,6 +37,25 @@ fn main() {
     let last = windows_menu.itemAtIndex(windows_menu.numberOfItems() - 1).expect("a Window menu item");
     assert_eq!(last.title().to_string(), open[0].label(), "the Window menu lists the open workbook");
 
+    // The menus follow the interface language, and back.
+    let titles = || -> Vec<String> {
+        let menus: Vec<_> = (0..bar.numberOfItems()).filter_map(|i| bar.itemAtIndex(i)?.submenu()).collect();
+        let items = menus.iter().flat_map(|m| (0..m.numberOfItems()).filter_map(|i| m.itemAtIndex(i)));
+        menus.iter().map(|m| m.title().to_string()).chain(items.map(|i| i.title().to_string())).filter(|t| !t.is_empty()).collect()
+    };
+    let english = titles();
+    app.ui.language = gridcraft_ui_egui::i18n::Language::Ko;
+    menu.poll(&mut app, &ctx, egui::ViewportId::ROOT);
+    let hangul = |t: &String| t.chars().any(|c| ('가'..='힣').contains(&c));
+    // AppKit adds these to an Edit menu itself, in the language it picked for the process.
+    let appkit = ["AutoFill", "Start Dictation…", "Emoji & Symbols"];
+    let ours = |t: &String| *t != "Grid" && *t != open[0].label() && !appkit.contains(&t.as_str());
+    let untranslated: Vec<String> = titles().into_iter().filter(|t| ours(t) && !hangul(t)).collect();
+    assert!(untranslated.is_empty(), "menu titles left in English: {untranslated:?}");
+    app.ui.language = gridcraft_ui_egui::i18n::Language::En;
+    menu.poll(&mut app, &ctx, egui::ViewportId::ROOT);
+    assert_eq!(titles(), english);
+
     println!("mac_menu_appkit: ok");
 }
 

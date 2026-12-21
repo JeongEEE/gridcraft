@@ -38,7 +38,7 @@ pub(crate) fn gallery(app: &mut SheetApp, ui: &mut Ui) {
             ui.painter().rect_filled(r, 4.0, if resp.hovered() { t.hover } else { Color32::WHITE });
             ui.painter().rect_stroke(r, 4.0, egui::Stroke::new(1.0, t.input_border), egui::StrokeKind::Inside);
             paint_sample(&ui.painter().with_clip_rect(r), r, style, &theme);
-            if resp.on_hover_text(style.name).clicked() {
+            if resp.on_hover_text(crate::widgets::tr(ui, style.name)).clicked() {
                 app.run_or_alert("insert.wordArt", json!({"style": style.name}));
                 ui.close();
             }

@@ -103,3 +103,18 @@ fn enter_closes_a_validation_alert_and_leaves_the_entry() {
     assert_eq!(a1(&h), Value::Number(8.0), "the fixed entry goes in");
     assert!(!alert_shown(&h));
 }
+
+/// The message a workbook's author wrote for the alert is shown as written, also when it reads
+/// like one of the messages this language translates.
+#[test]
+fn a_custom_alert_is_not_translated() {
+    let mut h = harness();
+    let rule = json!({"range": "A1", "type": "whole", "operator": "between", "formula1": "1", "formula2": "10", "errorMessage": "Paste"});
+    h.state_mut().session.execute("data.validation", rule).unwrap();
+    h.state_mut().ui.language = Language::Es;
+    h.state_mut().begin_edit(Some("50".into()), false);
+    h.run_steps(2);
+    key(&mut h, Key::Enter);
+    assert_ne!(Language::Es.tr("Paste"), "Paste");
+    assert!(h.query_by_label("Paste").is_some());
+}

@@ -147,7 +147,9 @@ pub fn big_split_button(ui: &mut Ui, icon: Icon, label: &str, tip: &str) -> (Res
     let name = label.replace('\n', " ");
     let enabled = ui.is_enabled();
     main.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
-    arrow.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, format!("{name} options")));
+    // Named before `widget_info`: its closure runs with the context locked, where `tr` would deadlock.
+    let options = tr_fill(ui, "{name} options", &[("name", &name)]);
+    arrow.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &options));
     let tip = tip_text(ui, tip);
     (main.on_hover_text(tip.clone()), arrow.on_hover_text(tip))
 }
@@ -282,7 +284,8 @@ pub fn small_split_button(ui: &mut Ui, icon: Icon, label: &str, tip: &str) -> (R
     let name = label.replace('\n', " ");
     let enabled = ui.is_enabled();
     m.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
-    a.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, format!("{name} options")));
+    let options = tr_fill(ui, "{name} options", &[("name", &name)]);
+    a.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &options));
     if m.hovered() || a.hovered() {
         ui.painter().rect_filled(rect, 4.0, t.hover);
         for (part, r) in [(&m, main), (&a, arrow)] {
@@ -561,7 +564,7 @@ fn palette(ui: &mut Ui, theme_colors: &[u32; 12], none_label: &str, more_colors:
             ui.label(egui::RichText::new(crate::widgets::tr(ui, "New")).small());
         });
         ui.horizontal(|ui| {
-            if ui.button("  OK  ").clicked() {
+            if ui.button(format!("  {}  ", tr(ui, "OK"))).clicked() {
                 // A hex still being typed that is not a colour falls back to the picker's.
                 let c = parse_hex(&m.hex).unwrap_or_else(|| m.hsva.to_srgb());
                 let hex = hex_of(c);
@@ -583,11 +586,19 @@ fn palette(ui: &mut Ui, theme_colors: &[u32; 12], none_label: &str, more_colors:
     picked
 }
 
+/// Whether `text` is the title or message of a data validation of the open workbook: its author's
+/// words, which are shown as written.
+fn is_validation_text(app: &SheetApp, text: &str) -> bool {
+    app.session
+        .active()
+        .is_some_and(|d| d.wb.sheets.iter().flat_map(|sheet| &sheet.validations).any(|v| v.error_message == text || v.error_title == text))
+}
+
 /// Draws the modal warning/error message; OK, Enter or Esc clears it and restores editor focus when an edit exists.
 pub fn message_box(app: &mut SheetApp, ctx: &egui::Context) {
     let Some((title, msg)) = app.message.clone() else { return };
-    let title = app.ui.language.tr(&title).to_owned();
-    let msg = app.ui.language.tr_error(&msg);
+    let title = if is_validation_text(app, &title) { title } else { app.ui.language.tr(&title).to_owned() };
+    let msg = if is_validation_text(app, &msg) { msg } else { app.ui.language.tr_error(&msg) };
     // Dismissal keys belong to this message, not `Modal` or the dialog underneath; key-repeat and modified
     // Enter/Escape events are drained up front without dismissing the alert or closing the open dialog.
     let (enter, escape) = ctx.input_mut(|i| {
@@ -624,7 +635,7 @@ pub fn message_box(app: &mut SheetApp, ctx: &egui::Context) {
         });
         ui.add_space(8.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("  OK  ").clicked() {
+            if ui.button(format!("  {}  ", tr(ui, "OK"))).clicked() {
                 close = true;
             }
         });
@@ -646,7 +657,7 @@ pub fn toast(app: &mut SheetApp, ctx: &egui::Context) {
         app.toast = None;
         return;
     }
-    let msg = app.ui.language.tr_error(&msg);
+    let msg = if is_validation_text(app, &msg) { msg } else { app.ui.language.tr_error(&msg) };
     let Some(rect) = app.grid.rect else { return };
     egui::Area::new(egui::Id::unique("toast")).fixed_pos(pos2(rect.center().x - 160.0, rect.bottom() - 48.0)).order(egui::Order::Tooltip).show(
         ctx,
@@ -688,13 +699,13 @@ pub fn notice_bar(app: &mut SheetApp, ui: &mut Ui) {
                 border,
             );
             ui.add_space(6.0);
-            ui.label(egui::RichText::new(&notice.text).font(theme::ui_font(12.5)).color(t.text));
+            ui.label(egui::RichText::new(app.ui.language.tr_error(&notice.text)).font(theme::ui_font(12.5)).color(t.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if icon_button(ui, Icon::Close, t.text_dim, "Dismiss", vec2(20.0, 20.0)).clicked() {
                     dismiss = true;
                 }
                 if let Some((label, dialog)) = &notice.action
-                    && ui.button(egui::RichText::new(label).font(theme::ui_font(12.5))).clicked()
+                    && ui.button(egui::RichText::new(app.ui.language.tr(label)).font(theme::ui_font(12.5))).clicked()
                 {
                     action = Some((label.clone(), dialog.clone()));
                 }

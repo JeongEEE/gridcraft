@@ -18,6 +18,8 @@ mod fr;
 mod it;
 mod ja;
 mod ko;
+mod ko_functions;
+mod ko_messages;
 mod nl;
 mod pl;
 mod pt;
@@ -243,13 +245,37 @@ impl Language {
         fill(self.tr(template), values)
     }
 
+    /// Translates a whole message, such as an engine error: by its exact text, else by the message
+    /// template it was built from ([`Self::tr_template`]). An unknown message stays as it is.
     pub(crate) fn tr_error(self, message: &str) -> String {
         let message = if message.starts_with("command `") { crate::clean_error(message) } else { message.to_owned() };
 
         let translated = self.tr(&message);
         let fallback = message.rsplit_once('|').map_or(message.as_str(), |(_, label)| label);
 
-        if translated == fallback { message } else { translated.to_owned() }
+        if translated == fallback { self.tr_template(&message).unwrap_or(message) } else { translated.to_owned() }
+    }
+
+    /// A message with values in it (`{name}` in the template), translated around those values.
+    /// Of the templates that fit, the one that says the most wins. A value that is itself a message
+    /// (the reason inside an error) is translated too; other values are the user's and stay.
+    fn tr_template(self, message: &str) -> Option<String> {
+        let templates: HelpTable = match self {
+            Self::Ko => ko_messages::TEMPLATES,
+            _ => return None,
+        };
+        let (_, values, translated) = templates
+            .iter()
+            .filter_map(|(english, translated)| {
+                let values = unfill(english, message)?;
+                let placeholders: usize = values.iter().map(|(name, _)| name.len() + "{}".len()).sum();
+                Some((english.len() - placeholders, values, *translated))
+            })
+            .max_by_key(|(fixed_text, ..)| *fixed_text)?;
+        let values: Vec<(&str, String)> =
+            values.into_iter().map(|(name, value)| (name, if NESTED.contains(&name) { self.tr_error(value) } else { value.to_owned() })).collect();
+        let values: Vec<(&str, &str)> = values.iter().map(|(name, value)| (*name, value.as_str())).collect();
+        Some(fill(translated, &values))
     }
 
     /// A worksheet function's description in this language, looked up by the English text of the
@@ -269,6 +295,7 @@ impl Language {
         match self {
             Self::Es => Some((es_functions::DESCRIPTIONS, es_functions::ARGUMENTS)),
             Self::PtBr => Some((pt_functions::DESCRIPTIONS, pt_functions::ARGUMENTS)),
+            Self::Ko => Some((ko_functions::DESCRIPTIONS, ko_functions::ARGUMENTS)),
             _ => None,
         }
     }
@@ -306,6 +333,12 @@ pub fn unfill<'a>(template: &'a str, text: &'a str) -> Option<Vec<(&'a str, &'a 
     enum Part<'a> {
         Text(String),
         Value(&'a str),
+    }
+    // Whatever stands before the first brace and after the last is literal: most templates of a
+    // table end here, without being taken apart.
+    if !template.split('{').next().is_some_and(|start| text.starts_with(start)) || !template.rsplit('}').next().is_some_and(|end| text.ends_with(end))
+    {
+        return None;
     }
     let mut parts = Vec::new();
     let mut literal = String::new();
@@ -356,6 +389,10 @@ pub(crate) fn set_test_catalog(rows: &[(&'static str, &'static str)]) {
 
 /// English text and its translation, sorted by the English.
 type HelpTable = &'static [(&'static str, &'static str)];
+
+/// The placeholders of a message template whose value is a message, or a piece of one, itself.
+const NESTED: [&str; 14] =
+    ["cells", "detail", "e", "error", "expected", "found", "kind", "message", "problem", "problems", "reason", "slot", "what", "why"];
 
 /// The translation of `english` in a help table (binary search, so the table must stay sorted).
 fn lookup(table: HelpTable, english: &str) -> Option<&'static str> {
@@ -490,6 +527,46 @@ mod tests {
         assert_eq!(Language::PtBr.tr_error("Sheet|Unknown failure"), "Sheet|Unknown failure");
         assert_eq!(Language::PtBr.tr_error("Printer Office: permission denied"), "Printer Office: permission denied");
         assert_eq!(Language::parse("xx"), None);
+    }
+
+    /// Korean names every command and every ribbon group: the command search, the undo list and the
+    /// macro steps show them.
+    #[test]
+    fn korean_names_every_command() {
+        let mut english: Vec<&str> = gridcraft_engine::command_specs()
+            .iter()
+            .flat_map(|c| c.menu.iter().copied().chain([c.label]))
+            .filter(|text| Language::Ko.translated(text).is_none())
+            .collect();
+        english.sort_unstable();
+        english.dedup();
+        assert!(english.is_empty(), "no Korean for {english:?}");
+    }
+
+    /// Messages are translated by the template they were built from: the values stay, a message
+    /// inside a message is translated too, and an unknown message stays whole.
+    #[test]
+    fn korean_messages_keep_their_values() {
+        let names = |text: &str| {
+            let mut names: Vec<String> = text
+                .split('{')
+                .skip(1)
+                .filter_map(|rest| rest.split_once('}'))
+                .map(|(name, _)| name.to_owned())
+                .filter(|n| n.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
+                .collect();
+            names.sort_unstable();
+            names
+        };
+        for (english, korean) in ko_messages::TEMPLATES {
+            assert_eq!(names(english), names(korean), "{english:?} => {korean:?}");
+        }
+        assert_eq!(Language::Ko.tr_error("Current value must be between 1 and 30."), "현재값은 1에서 30 사이여야 합니다.");
+        let nested = Language::Ko.tr_error("AutoSave is on hold for this workbook. The print command did not produce a PDF.");
+        assert_eq!(nested, "이 통합 문서의 자동 저장을 보류했습니다. 인쇄 명령이 PDF를 만들지 못했습니다.");
+        assert_eq!(Language::Ko.tr_error("'Undo' is protected."), "'Undo'은(는) 보호되어 있습니다.");
+        assert_eq!(Language::Ko.tr_error("Zorble frobnicated"), "Zorble frobnicated");
+        assert_eq!(Language::En.tr_error("'a.xlsx' is protected."), "'a.xlsx' is protected.");
     }
 
     /// A catalog whose translations slip onto their neighbours' keys still covers every key, so

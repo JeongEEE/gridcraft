@@ -212,8 +212,8 @@ pub fn question_box(app: &mut SheetApp, ctx: &egui::Context) {
     let mut answer: Option<Option<Json>> = None;
     egui::Modal::new(egui::Id::unique("gridcraft.macro_question")).show(ctx, |ui| {
         ui.set_width(400.0);
-        ui.label(egui::RichText::new(&q.title).strong());
-        ui.add(egui::Label::new(&q.text).wrap());
+        ui.label(egui::RichText::new(crate::widgets::tr(ui, &q.title)).strong());
+        ui.add(egui::Label::new(app.ui.language.tr_error(&q.text)).wrap());
         ui.add_space(8.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button(crate::widgets::tr(ui, "Cancel")).clicked() || crate::framework::escape_pressed(ui.ctx()) {
@@ -222,7 +222,7 @@ pub fn question_box(app: &mut SheetApp, ctx: &egui::Context) {
             // Right to left: list the choices reversed, so the first one ends up next to Cancel
             // and Enter picks it.
             for (k, (label, extra)) in q.choices.iter().enumerate().rev() {
-                if ui.add(egui::Button::new(label.as_str()).min_size(vec2(72.0, 0.0))).clicked()
+                if ui.add(egui::Button::new(crate::widgets::tr(ui, label)).min_size(vec2(72.0, 0.0))).clicked()
                     || (k == 0 && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                 {
                     answer = Some(Some(extra.clone()));
@@ -277,7 +277,9 @@ pub fn status(app: &mut SheetApp, ui: &mut Ui) {
     ui.add_space(12.0);
     let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
     ui.painter().circle_filled(r.center(), 4.5, t.recording);
-    let text = format!("{} · {n} step{}", app.ui.language.tr("Recording"), if n == 1 { "" } else { "s" });
+    let lang = app.ui.language;
+    let text = lang
+        .tr_fill("{label} · {count} step{s}", &[("label", lang.tr("Recording")), ("count", &n.to_string()), ("s", if n == 1 { "" } else { "s" })]);
     ui.label(egui::RichText::new(text).font(theme::ui_font(12.5)).color(t.text));
     let stop = ui.add(egui::Button::new(egui::RichText::new(app.ui.language.tr("Stop")).font(theme::ui_font(12.0))).min_size(vec2(40.0, 18.0)));
     if stop.on_hover_text(crate::widgets::tr(ui, "Stop recording and save the macro")).clicked() {
@@ -440,7 +442,11 @@ pub fn macros_dialog(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog, open: &mut
                         let label = match (e.kind, &e.shortcut) {
                             (Kind::Macro, Some(k)) => format!("{}    {k}", e.name),
                             (Kind::Macro, None) => e.name.clone(),
-                            (Kind::Script, _) => format!("{}    (script, {} step{})", e.name, e.steps, if e.steps == 1 { "" } else { "s" }),
+                            (Kind::Script, _) => crate::widgets::tr_fill(
+                                ui,
+                                "{name}    (script, {count} step{s})",
+                                &[("name", &e.name), ("count", &e.steps.to_string()), ("s", if e.steps == 1 { "" } else { "s" })],
+                            ),
                         };
                         let selected = e.kind == kind && e.name.eq_ignore_ascii_case(name.trim());
                         let r = ui.add(egui::Button::selectable(selected, label).min_size(vec2(322.0, 20.0)));
@@ -560,7 +566,7 @@ fn options(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog) {
         (false, Some(_), None) => None,
     };
     if let Some(c) = &conflict {
-        ui.label(egui::RichText::new(c).color(Tokens::get(ui.ctx()).danger));
+        ui.label(egui::RichText::new(app.ui.language.tr_error(c)).color(Tokens::get(ui.ctx()).danger));
     }
     ui.add_space(4.0);
     let label = ui.label(crate::widgets::tr(ui, "Description:"));
@@ -666,7 +672,7 @@ pub fn record_dialog(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog, open: &mut
     ui.checkbox(&mut app.macros.relative, crate::widgets::tr(ui, "Use Relative References"));
     let problem = record_problem(app, &name, &key);
     if let Some(p) = &problem {
-        ui.label(egui::RichText::new(p).color(Tokens::get(ui.ctx()).danger));
+        ui.label(egui::RichText::new(app.ui.language.tr_error(p)).color(Tokens::get(ui.ctx()).danger));
     }
     ui.add_space(6.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

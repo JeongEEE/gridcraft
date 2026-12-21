@@ -190,7 +190,7 @@ pub fn open_question(params: &Json) -> Option<Dialog> {
 
 /// The prompt [`press`] opens: the question, a button per answer, and Cancel.
 pub fn question_dialog(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog, open: &mut bool) {
-    ui.label(val(d, "text"));
+    ui.label(app.ui.language.tr_error(&val(d, "text")));
     ui.add_space(8.0);
     let choices: Vec<(String, Json)> = d
         .values
@@ -200,11 +200,11 @@ pub fn question_dialog(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog, open: &m
         .unwrap_or_default();
     let mut answer = None;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if ui.button(" Cancel ").clicked() {
+        if ui.button(format!(" {} ", crate::widgets::tr(ui, "Cancel"))).clicked() {
             *open = false;
         }
         for (label, extra) in choices.iter().rev() {
-            if ui.button(format!(" {label} ")).clicked() {
+            if ui.button(format!(" {} ", crate::widgets::tr(ui, label))).clicked() {
                 answer = Some(extra.clone());
             }
         }
@@ -272,7 +272,7 @@ pub fn open_assign(app: &SheetApp, params: &Json) -> Option<Dialog> {
             v["macro"] = json!(macros(app).first().map(|m| m.0.clone()).unwrap_or_default());
         }
     }
-    Some(Dialog::custom("assignAction", &format!("Assign Action: {}", c.display_name()), v))
+    Some(Dialog::custom("assignAction", &app.ui.language.tr_fill("Assign Action: {name}", &[("name", &c.display_name())]), v))
 }
 
 /// The `control.assign` params the dialog describes, or why it can't yet.
@@ -307,14 +307,16 @@ pub fn assign_params(d: &Dialog) -> Result<Json, String> {
 
 /// Commands a button may run whose id or label contains `search` (every one when it is empty):
 /// (id, label). File commands are left out: the ones a button may run only produce bytes.
-fn command_choices(search: &str) -> Vec<(&'static str, &'static str)> {
+fn command_choices(search: &str, lang: crate::i18n::Language) -> Vec<(&'static str, &'static str)> {
     let q = search.trim().to_lowercase();
     gridcraft_engine::command_specs()
         .iter()
         .filter(|c| c.journal && !c.id.starts_with("file."))
         .filter(|c| !matches!(macro_policy(c.id, &json!({}), gridcraft_engine::Trust::Local), Policy::Deny(_)))
-        .filter(|c| q.is_empty() || c.id.to_lowercase().contains(&q) || c.label.to_lowercase().contains(&q))
-        .map(|c| (c.id, c.label))
+        .filter(|c| {
+            q.is_empty() || c.id.to_lowercase().contains(&q) || c.label.to_lowercase().contains(&q) || lang.tr(c.label).to_lowercase().contains(&q)
+        })
+        .map(|c| (c.id, lang.tr(c.label)))
         .take(200)
         .collect()
 }
@@ -384,7 +386,7 @@ pub fn assign_dialog(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog, open: &mut
         egui::Frame::NONE.fill(t.input_bg).stroke(Stroke::new(1.0, t.input_border)).inner_margin(2.0).show(ui, |ui| {
             ui.set_min_size(vec2(ui.available_width(), 130.0));
             egui::ScrollArea::vertical().max_height(130.0).show(ui, |ui| {
-                for (cid, label) in command_choices(&search) {
+                for (cid, label) in command_choices(&search, app.ui.language) {
                     let text = format!("{label}  ({cid})");
                     if ui.add(egui::Button::selectable(cid == command, text).min_size(vec2(ui.available_width(), 20.0))).clicked() {
                         d.values.insert("command".into(), json!(cid));
@@ -404,7 +406,7 @@ pub fn assign_dialog(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog, open: &mut
     }
     let problem = assign_params(d).err();
     if let Some(p) = &problem {
-        ui.label(egui::RichText::new(p).color(t.danger));
+        ui.label(egui::RichText::new(app.ui.language.tr_error(p)).color(t.danger));
     }
     let (ok, cancel) = ok_cancel(ui, problem.is_none());
     if cancel || (ok && assign(app, d)) {
@@ -419,8 +421,13 @@ fn ok_cancel(ui: &mut Ui, enabled: bool) -> (bool, bool) {
     ui.add_space(8.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let t = Tokens::get(ui.ctx());
-        ok = ui.add_enabled(enabled, egui::Button::new(egui::RichText::new("   OK   ").color(t.on_accent)).fill(t.accent)).clicked();
-        cancel = ui.button(" Cancel ").clicked();
+        ok = ui
+            .add_enabled(
+                enabled,
+                egui::Button::new(egui::RichText::new(format!("   {}   ", crate::widgets::tr(ui, "OK"))).color(t.on_accent)).fill(t.accent),
+            )
+            .clicked();
+        cancel = ui.button(format!(" {} ", crate::widgets::tr(ui, "Cancel"))).clicked();
     });
     (ok, cancel)
 }
@@ -559,7 +566,7 @@ pub fn format_dialog(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog, open: &mut
     }
     let params = format_params(app, d);
     if let Err(p) = &params {
-        ui.label(egui::RichText::new(p).color(t.danger));
+        ui.label(egui::RichText::new(app.ui.language.tr_error(p)).color(t.danger));
     }
     let (ok, cancel) = ok_cancel(ui, params.is_ok());
     if cancel {

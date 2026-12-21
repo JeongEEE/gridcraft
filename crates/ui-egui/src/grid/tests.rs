@@ -196,8 +196,9 @@ fn menu_source<'a>(src: &'a str, start: &str, end: &str) -> &'a str {
 /// German read "Einfügen" for Paste and "Einfügen…"/"Einfügen" for Insert in the same menu
 /// (#2874): no two items of the cell, row header or column header menu may read alike, ignoring
 /// case and a trailing ellipsis. The items are read from `menus.rs`, so new ones are checked too.
+/// The Korean menus are checked the same way, and must have no item left in English.
 #[test]
-fn german_context_menus_have_no_two_items_alike() {
+fn german_and_korean_context_menus_have_no_two_items_alike() {
     use crate::i18n::Language;
     let src = include_str!("menus.rs");
     let cell = menu_labels(menu_source(src, "fn context_menu(", "let lang ="));
@@ -208,13 +209,14 @@ fn german_context_menus_have_no_two_items_alike() {
     for (menu, keys) in [("cell", cell), ("row header", menu_labels(rows)), ("column header", menu_labels(columns))] {
         assert!(keys.contains(&"Paste") && keys.len() > 8, "{menu} menu not read from menus.rs: {keys:?}");
         // A menu holds at most one Insert Copied/Cut Cells entry.
-        for extra in &insert_copied {
+        for (language, extra) in [Language::De, Language::Ko].into_iter().flat_map(|l| insert_copied.iter().map(move |extra| (l, extra))) {
             let mut seen: Vec<(String, &str)> = Vec::new();
             for key in keys.iter().chain([extra]) {
-                let shown = Language::De.tr(key).trim_end_matches('…').trim().to_lowercase();
+                let shown = language.tr(key).trim_end_matches('…').trim().to_lowercase();
                 if let Some((_, other)) = seen.iter().find(|(text, _)| *text == shown) {
-                    panic!("German {menu} menu shows {key:?} and {other:?} both as {shown:?}");
+                    panic!("{language:?} {menu} menu shows {key:?} and {other:?} both as {shown:?}");
                 }
+                assert!(language != Language::Ko || shown.chars().any(|c| ('가'..='힣').contains(&c)), "Korean {menu} menu shows {key:?} in English");
                 seen.push((shown, key));
             }
         }

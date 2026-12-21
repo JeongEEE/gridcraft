@@ -14,6 +14,7 @@ use super::ref_edit::{RefLabel, SHEET_DELETED, end_pick, home_sheet_deleted, pla
 use super::spelling::spelling;
 use super::zoom::zoom;
 use super::{Dialog, Field, Json, Key, Map, RefPick, SheetApp, json, vec2};
+use crate::i18n::Language;
 use gridcraft_engine::model::PageOrder;
 
 /// Builds the command params from form values for dialogs that need translation.
@@ -249,7 +250,9 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                     ui.add_space(4.0);
                     ui.monospace("gridcraft --control 7979        # JSON-lines control channel\ngridcraft-cli mcp --connect 7979   # MCP bridged to this window\ngridcraft-cli mcp                   # headless MCP server");
                     ui.add_space(4.0);
-                    ui.label(format!("{} engine commands are available. See docs/mcp.md and docs/control-protocol.md.", gridcraft_engine::command_specs().len()));
+                    let count = gridcraft_engine::command_specs().len().to_string();
+                    let template = "{count} engine commands are available. See docs/mcp.md and docs/control-protocol.md.";
+                    ui.label(crate::widgets::tr_fill(ui, template, &[("count", &count)]));
                 }
                 "about" => about(ui, &mut d),
                 "journal" => {
@@ -268,7 +271,8 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                         d.result.clone()
                     };
                     egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                        ui.monospace(serde_json::to_string_pretty(&r.unwrap_or(Json::Null)).unwrap_or_default());
+                        let report = localized_report(app.ui.language, &r.unwrap_or(Json::Null));
+                        ui.monospace(serde_json::to_string_pretty(&report).unwrap_or_default());
                     });
                 }
                 "insertPicture" => {
@@ -392,7 +396,7 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                     let lang = app.ui.language;
                     let pending = d.pending_save();
                     for loss in pending.iter().flat_map(|p| p.losses.messages()) {
-                        ui.add(egui::Label::new(loss).wrap());
+                        ui.add(egui::Label::new(lang.tr_error(&loss)).wrap());
                     }
                     ui.horizontal(|ui| {
                         for (label, answer) in [
@@ -751,15 +755,31 @@ pub(super) fn form_fields(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog) {
                     }
                 }
                 Field::Note(t) => {
-                    // A note can carry user data (a URL, a file or sheet name); `tr` reads a `|` as a
-                    // context separator, so such a note is shown as it is.
-                    let text = if t.contains('|') { t.as_str() } else { lang.tr(&t) };
+                    // A note can carry user data (a URL, a file or sheet name): `tr_error` keeps a `|` that
+                    // `tr` would read as a context separator, and translates the text around the data.
+                    let text = lang.tr_error(&t);
                     ui.label(egui::RichText::new(text).small());
                 }
             }
             ui.end_row();
         }
     });
+}
+
+/// A command's result as Statistics, Accessibility and Error Checking show it: its field names and
+/// the issues it names in the interface language, the workbook's own text as it is.
+fn localized_report(lang: Language, report: &Json) -> Json {
+    match report {
+        Json::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| {
+                let named = value.as_str().filter(|_| matches!(key.as_str(), "issue" | "object")).map(|text| json!(lang.tr_error(text)));
+                (lang.tr(&format!("Report|{key}")).to_owned(), named.unwrap_or_else(|| localized_report(lang, value)))
+            })
+            .collect(),
+        Json::Array(items) => items.iter().map(|item| localized_report(lang, item)).collect(),
+        other => other.clone(),
+    }
 }
 
 /// Page Setup's picture of a page order: four pages, two tall and two wide, numbered in the

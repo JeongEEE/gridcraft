@@ -216,15 +216,15 @@ pub fn contributors_ui(ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.label(crate::widgets::tr(ui, "Show"));
         for m in NameMode::ALL {
-            if ui.selectable_label(v.names == m, m.label()).clicked() {
+            if ui.selectable_label(v.names == m, crate::widgets::tr(ui, m.label())).clicked() {
                 v.names = m;
             }
         }
         ui.separator();
         ui.label(crate::widgets::tr(ui, "Sort"));
-        egui::ComboBox::from_id_salt("credits_sort").selected_text(v.key.label().0).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("credits_sort").selected_text(crate::widgets::tr(ui, v.key.label().0)).show_ui(ui, |ui| {
             for k in SortKey::ALL {
-                if ui.selectable_label(v.key == k, k.label().0).clicked() {
+                if ui.selectable_label(v.key == k, crate::widgets::tr(ui, k.label().0)).clicked() {
                     v.key = k;
                     v.ascending = k.default_ascending();
                 }
@@ -234,15 +234,17 @@ pub fn contributors_ui(ui: &mut egui::Ui) {
             v.ascending = !v.ascending;
         }
         ui.separator();
-        if ui.selectable_label(!v.table, "Grab bag").clicked() {
+        if ui.selectable_label(!v.table, crate::widgets::tr(ui, "Grab bag")).clicked() {
             v.table = false;
         }
-        if ui.selectable_label(v.table, "Table").clicked() {
+        if ui.selectable_label(v.table, crate::widgets::tr(ui, "Table")).clicked() {
             v.table = true;
         }
     });
     let list = sorted(CONTRIBUTORS, v.names, v.key, v.ascending);
-    ui.label(RichText::new(format!("{} contributors · {} commits", list.len(), group(TOTAL_COMMITS))).small().weak());
+    let (people, commits) = (list.len().to_string(), group(TOTAL_COMMITS));
+    let counts = crate::widgets::tr_fill(ui, "{people} contributors · {commits} commits", &[("people", &people), ("commits", &commits)]);
+    ui.label(RichText::new(counts).small().weak());
     ui.separator();
     if list.is_empty() {
         ui.label(crate::widgets::tr(ui, "No contributor data was built into this copy."));
@@ -260,7 +262,8 @@ pub fn contributors_ui(ui: &mut egui::Ui) {
                     if i > 0 {
                         ui.label(RichText::new("·").weak());
                     }
-                    ui.hyperlink_to(c.name(v.names), format!("https://github.com/{}", c.login)).on_hover_text(c.summary());
+                    ui.hyperlink_to(c.name(v.names), format!("https://github.com/{}", c.login))
+                        .on_hover_text(crate::i18n::current(ui.ctx()).tr_error(&c.summary()));
                 }
             });
         });
@@ -363,8 +366,8 @@ fn cells(c: &Contributor) -> [String; 9] {
 
 /// A contributor-table header. The sorted column is highlighted; its direction shows on the
 /// toolbar's sort-order button, so no arrow widens the column.
-fn header_text(k: SortKey) -> RichText {
-    RichText::new(k.label().1).strong()
+fn header_text(ui: &egui::Ui, k: SortKey) -> RichText {
+    RichText::new(crate::widgets::tr(ui, k.label().1)).strong()
 }
 
 fn table(ui: &mut egui::Ui, list: &[&Contributor], v: &mut View) {
@@ -374,15 +377,16 @@ fn table(ui: &mut egui::Ui, list: &[&Contributor], v: &mut View) {
         .iter()
         .enumerate()
         .map(|(i, &k)| match i.checked_sub(1) {
-            None => natural(ui, header_text(k), list.iter().map(|c| c.name(v.names))),
-            Some(col) => natural(ui, header_text(k), rows.iter().filter_map(|r| r.get(col).cloned())),
+            None => natural(ui, header_text(ui, k), list.iter().map(|c| c.name(v.names))),
+            Some(col) => natural(ui, header_text(ui, k), rows.iter().filter_map(|r| r.get(col).cloned())),
         })
         .collect();
     fitted_table(ui, "credits_table", &widths, &CONTRIBUTOR_GROW)
         .header(h + 4.0, |mut header| {
             for k in SortKey::ALL {
                 header.col(|ui| {
-                    let r = aligned(ui, k != SortKey::Name, |ui| ui.selectable_label(v.key == k, header_text(k))).on_hover_text(k.label().0);
+                    let r = aligned(ui, k != SortKey::Name, |ui| ui.selectable_label(v.key == k, header_text(ui, k)))
+                        .on_hover_text(crate::widgets::tr(ui, k.label().0));
 
                     if r.clicked() {
                         if v.key == k {
@@ -400,7 +404,7 @@ fn table(ui: &mut egui::Ui, list: &[&Contributor], v: &mut View) {
                 body.row(h, |mut row| {
                     row.col(|ui| {
                         aligned(ui, false, |ui| ui.hyperlink_to(c.name(v.names), format!("https://github.com/{}", c.login)))
-                            .on_hover_text(c.summary());
+                            .on_hover_text(crate::i18n::current(ui.ctx()).tr_error(&c.summary()));
                     });
                     for text in cells {
                         row.col(|ui| {
@@ -420,7 +424,7 @@ pub fn models_ui(ui: &mut egui::Ui) {
     }
     let assisted: u64 = MODELS.iter().map(|m| m.commits).max().unwrap_or(0).max(1);
     let h = row_height(ui);
-    let titles = ["Company", "Model", "Version", "Commits", "% of all commits", "Lines +/−"];
+    let titles = ["Company", "Model", "Version", "Commits", "% of all commits", "Lines +/−"].map(|title| crate::widgets::tr(ui, title));
     // Company, Model and Version read as text; the counts line up on the right.
     let right = [false, false, false, true, true, true];
     let rows: Vec<[String; 6]> = MODELS

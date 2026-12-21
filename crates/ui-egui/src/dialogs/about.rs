@@ -18,7 +18,7 @@ pub(super) fn about(ui: &mut egui::Ui, d: &mut Dialog) {
             ui.heading(crate::channel::name());
             ui.label(crate::widgets::tr_fill(ui, "Version {version}", &[("version", crate::channel::version())]));
             if let Some(commit) = crate::channel::commit() {
-                ui.label(egui::RichText::new(format!("Built from {commit}")).small());
+                ui.label(egui::RichText::new(crate::widgets::tr_fill(ui, "Built from {commit}", &[("commit", commit)])).small());
             }
             ui.add_space(4.0);
             ui.label(crate::widgets::tr(ui, "A personal spreadsheet based on GridCraft by the ArtCraft team."));

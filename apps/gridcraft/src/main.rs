@@ -37,6 +37,7 @@ use std::rc::Rc;
 
 use gridcraft_engine::Session;
 use gridcraft_ui_egui::doc_windows::DocWindows;
+use gridcraft_ui_egui::i18n::Language;
 use gridcraft_ui_egui::{Services, SheetApp};
 use serde_json::json;
 
@@ -124,6 +125,7 @@ impl eframe::App for App {
             self.place.rect = rect;
             ctx.request_repaint_after(self.auto_save_interval() + std::time::Duration::from_millis(100));
         }
+        LANGUAGE.set(self.app.ui.language);
         #[cfg(target_os = "macos")]
         {
             if self.menu.is_none() && std::env::var_os("GRIDCRAFT_NO_NATIVE_MENU").is_none() {
@@ -318,6 +320,11 @@ fn read_clipboard<T>(
     read(clipboard.as_mut()?).ok()
 }
 
+thread_local! {
+    /// The interface language, for the file dialogs: services are called without the app.
+    static LANGUAGE: std::cell::Cell<Language> = const { std::cell::Cell::new(Language::En) };
+}
+
 fn services() -> Services {
     // Keep the owner alive: X11/Wayland serve clipboard data from this handle.
     let clipboard: Rc<RefCell<Option<arboard::Clipboard>>> = Rc::default();
@@ -337,19 +344,20 @@ fn services() -> Services {
             image::RgbaImage::from_raw(u32::try_from(image.width).ok()?, u32::try_from(image.height).ok()?, image.bytes.into_owned())
         })),
         pick_open: Some(Box::new(|| {
+            let lang = LANGUAGE.get();
             rfd::FileDialog::new()
-                .add_filter("Spreadsheets", &["xlsx", "xlsm", "xls", "xlsb", "ods", "csv", "tsv", "txt", "slk", "json"])
-                .add_filter("Excel Workbook", &["xlsx", "xlsm"])
-                .add_filter("Excel 97-2003 Workbook (import)", &["xls"])
-                .add_filter("Excel Binary Workbook (data import)", &["xlsb"])
-                .add_filter("OpenDocument Spreadsheet (data import)", &["ods"])
+                .add_filter(lang.tr("Spreadsheets"), &["xlsx", "xlsm", "xls", "xlsb", "ods", "csv", "tsv", "txt", "slk", "json"])
+                .add_filter(lang.tr("Excel Workbook"), &["xlsx", "xlsm"])
+                .add_filter(lang.tr("Excel 97-2003 Workbook (import)"), &["xls"])
+                .add_filter(lang.tr("Excel Binary Workbook (data import)"), &["xlsb"])
+                .add_filter(lang.tr("OpenDocument Spreadsheet (data import)"), &["ods"])
                 .add_filter("CSV", &["csv"])
                 .pick_file()
                 .and_then(|p| p.to_str().map(str::to_string))
         })),
         pick_picture: Some(Box::new(|| {
             rfd::FileDialog::new()
-                .add_filter("Pictures (PNG, JPEG)", &["png", "jpg", "jpeg"])
+                .add_filter(LANGUAGE.get().tr("Pictures (PNG, JPEG)"), &["png", "jpg", "jpeg"])
                 .pick_file()
                 .and_then(|p| p.to_str().map(str::to_string))
         })),
@@ -368,7 +376,7 @@ fn services() -> Services {
             let ext = ext.unwrap_or_else(|| "xlsx".to_string());
             let mut dialog = rfd::FileDialog::new().set_file_name(format!("{stem}.{ext}"));
             for (label, x) in TYPES.iter().filter(|(_, x)| *x == ext).chain(TYPES.iter().filter(|(_, x)| *x != ext)) {
-                dialog = dialog.add_filter(*label, &[*x]);
+                dialog = dialog.add_filter(LANGUAGE.get().tr(label), &[*x]);
             }
             dialog.save_file().and_then(|p| p.to_str().map(str::to_string))
         })),

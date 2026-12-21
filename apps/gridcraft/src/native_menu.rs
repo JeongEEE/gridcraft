@@ -4,6 +4,7 @@
 use std::str::FromStr;
 use std::sync::mpsc::{Receiver, channel};
 
+use gridcraft_ui_egui::i18n::Language;
 use gridcraft_ui_egui::{OpenWindow, SheetApp};
 use muda::accelerator::Accelerator;
 use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
@@ -190,8 +191,15 @@ fn tree() -> Vec<(&'static str, Vec<Entry>)> {
     ]
 }
 
+/// Gives one menu or menu item a new title.
+type SetText = Box<dyn Fn(&str)>;
+
 pub struct NativeMenu {
     _menu: Menu,
+    /// Every menu and item with a fixed title: its English, and how to retitle it.
+    titles: Vec<(&'static str, SetText)>,
+    /// The language the titles are in.
+    language: Language,
     events: Receiver<MenuEvent>,
     theme_items: Vec<(&'static str, CheckMenuItem)>,
     window_menu: Option<Submenu>,
@@ -223,17 +231,30 @@ impl NativeMenu {
         let menu = Menu::new();
         let app_menu = Submenu::new("Grid", true);
         let about = MenuItem::with_id("dialog:about", "About Grid", true, None);
+        let services = PredefinedMenuItem::services(Some("Services"));
+        let hide = PredefinedMenuItem::hide(Some("Hide Grid"));
+        let hide_others = PredefinedMenuItem::hide_others(Some("Hide Others"));
+        let show_all = PredefinedMenuItem::show_all(Some("Show All"));
+        let quit = MenuItem::with_id(QUIT, "Quit Grid", true, Accelerator::from_str("CMD+Q").ok());
         let _ = app_menu.append_items(&[
             &about,
             &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::services(None),
+            &services,
             &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::hide(None),
-            &PredefinedMenuItem::hide_others(None),
-            &PredefinedMenuItem::show_all(None),
+            &hide,
+            &hide_others,
+            &show_all,
             &PredefinedMenuItem::separator(),
-            &MenuItem::with_id(QUIT, "Quit Grid", true, Accelerator::from_str("CMD+Q").ok()),
+            &quit,
         ]);
+        let mut titles: Vec<(&'static str, SetText)> = vec![
+            ("About Grid", Box::new(move |text| about.set_text(text))),
+            ("Services", Box::new(move |text| services.set_text(text))),
+            ("Hide Grid", Box::new(move |text| hide.set_text(text))),
+            ("Hide Others", Box::new(move |text| hide_others.set_text(text))),
+            ("Show All", Box::new(move |text| show_all.set_text(text))),
+            ("Quit Grid", Box::new(move |text| quit.set_text(text))),
+        ];
         let _ = menu.append(&app_menu);
         let mut theme_items = Vec::new();
         let mut window_menu = None;
@@ -249,16 +270,22 @@ impl NativeMenu {
                     for (mode, label) in [("system", "System"), ("light", "Light"), ("dark", "Dark")] {
                         let item = CheckMenuItem::with_id(format!("theme:{mode}"), label, true, false, None);
                         let _ = themes.append(&item);
+                        let titled = item.clone();
+                        titles.push((label, Box::new(move |text| titled.set_text(text))));
                         theme_items.push((mode, item));
                     }
                     let _ = sub.append(&themes);
+                    titles.push((label, Box::new(move |text| themes.set_text(text))));
                     continue;
                 }
                 let accel = acc.and_then(|a| Accelerator::from_str(a).ok());
                 let item = MenuItem::with_id(id, label, true, accel);
                 let _ = sub.append(&item);
+                titles.push((label, Box::new(move |text| item.set_text(text))));
             }
             let _ = menu.append(&sub);
+            let titled = sub.clone();
+            titles.push((title, Box::new(move |text| titled.set_text(text))));
             if title == "Window" {
                 window_menu = Some(sub);
             }
@@ -276,7 +303,26 @@ impl NativeMenu {
             let _ = tx.send(e);
             ctx.request_repaint();
         }));
-        NativeMenu { _menu: menu, events: rx, theme_items, window_menu, window_items: Vec::new(), windows: Vec::new() }
+        NativeMenu {
+            _menu: menu,
+            titles,
+            language: Language::En,
+            events: rx,
+            theme_items,
+            window_menu,
+            window_items: Vec::new(),
+            windows: Vec::new(),
+        }
+    }
+
+    /// Puts the menus in the interface language, when it is not the one they are in.
+    fn sync_language(&mut self, language: Language) {
+        if self.language != language {
+            self.language = language;
+            for (english, set_text) in &self.titles {
+                set_text(language.tr_tab(english));
+            }
+        }
     }
 
     /// Keeps the Window menu's list of open windows (title, unsaved bullet, active check) in
@@ -383,6 +429,7 @@ impl NativeMenu {
                 item.set_checked(checked);
             }
         }
+        self.sync_language(app.ui.language);
         self.sync_windows(app);
     }
 }

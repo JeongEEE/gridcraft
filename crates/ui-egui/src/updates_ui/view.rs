@@ -168,12 +168,12 @@ pub(super) fn show(rt: &mut Runtime, ctx: &egui::Context, prompt_allowed: bool) 
             }
             Phase::Manual { version, reason } => {
                 ui.label(format!("Grid {version} 새 버전이 있습니다."));
-                ui.label(reason);
+                ui.label(crate::i18n::current(ui.ctx()).tr_error(reason));
                 response.releases = ui.button("릴리스에서 설치 파일 받기").clicked();
             }
             Phase::Failed(reason) => {
                 ui.label("업데이트를 준비하지 못했습니다.");
-                ui.label(reason);
+                ui.label(crate::i18n::current(ui.ctx()).tr_error(reason));
                 rt.manual |= ui.button("다시 시도").clicked();
                 response.releases = ui.button("릴리스에서 직접 받기").clicked();
             }

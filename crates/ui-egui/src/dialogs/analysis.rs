@@ -347,10 +347,10 @@ fn solver_options(ui: &mut egui::Ui, d: &mut Dialog, edit: impl Fn(&mut egui::Ui
     // window takes all the height it is offered.
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button(" Cancel ").clicked() {
+            if ui.button(format!(" {} ", crate::widgets::tr(ui, "Cancel"))).clicked() {
                 cancel_solver_options(d);
             }
-            if ui.button("  OK  ").clicked() {
+            if ui.button(format!("  {}  ", crate::widgets::tr(ui, "OK"))).clicked() {
                 done = true;
             }
         });
@@ -589,7 +589,7 @@ pub(super) fn solver(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, conf
         let shown = d.values.get("modelArea").and_then(Json::as_bool).unwrap_or(false);
         // Hiding the area ends picking into Model Range, as a box that is not drawn is no longer
         // picked into (`ref_edit::window_shown`).
-        if ui.selectable_label(shown, "Load/Save").clicked() {
+        if ui.selectable_label(shown, crate::widgets::tr(ui, "Load/Save")).clicked() {
             d.values.insert("modelArea".into(), json!(!shown));
         }
         if ui.button(crate::widgets::tr(ui, "Options")).clicked() {
@@ -632,7 +632,7 @@ pub(super) fn solver(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, conf
             d.values.remove("modelNote");
         } else if let Some(asked) = asked {
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("{asked} already holds data. Replace it with the model?"));
+                ui.label(crate::widgets::tr_fill(ui, "{range} already holds data. Replace it with the model?", &[("range", &asked)]));
                 if ui.button(crate::widgets::tr(ui, "Replace")).clicked() && at_home(app, d) {
                     save_solver_model(app, d, &asked, true);
                 }
@@ -645,7 +645,7 @@ pub(super) fn solver(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, conf
     }
     let note = text(d, "modelNote");
     if !note.is_empty() {
-        ui.label(egui::RichText::new(note).small());
+        ui.label(egui::RichText::new(app.ui.language.tr_error(&note)).small());
     }
     ui.add_space(8.0);
     // A row as tall as the buttons (see `ok_cancel`): the Load/Save area and the notes can make
@@ -654,11 +654,12 @@ pub(super) fn solver(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, conf
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let t = crate::theme::Tokens::get(ui.ctx());
-            let solve = ui.add(egui::Button::new(egui::RichText::new("  Solve  ").color(t.on_accent)).fill(t.accent));
+            let solve =
+                ui.add(egui::Button::new(egui::RichText::new(format!("  {}  ", crate::widgets::tr(ui, "Solve"))).color(t.on_accent)).fill(t.accent));
             if solve.clicked() && !text(d, "objective").trim().is_empty() {
                 *confirm = true;
             }
-            if ui.button(" Close ").clicked() {
+            if ui.button(format!(" {} ", crate::widgets::tr(ui, "Close"))).clicked() {
                 *open = false;
             }
         });
@@ -668,15 +669,15 @@ pub(super) fn solver(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, conf
 /// Solver Results: the outcome, and keeping or restoring the variable cells.
 pub(super) fn solver_results(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, open: &mut bool) {
     let message = d.values.get("message").and_then(Json::as_str).unwrap_or("").to_string();
-    ui.label(message);
+    ui.label(app.ui.language.tr_error(&message));
     let changed = d.values.get("changed").and_then(Json::as_bool).unwrap_or(false);
     let restore = d.values.get("restore").and_then(Json::as_bool).unwrap_or(false);
     if changed {
         ui.add_space(4.0);
-        if ui.radio(!restore, "Keep Solver Solution").clicked() {
+        if ui.radio(!restore, crate::widgets::tr(ui, "Keep Solver Solution")).clicked() {
             d.values.insert("restore".into(), json!(false));
         }
-        if ui.radio(restore, "Restore Original Values").clicked() {
+        if ui.radio(restore, crate::widgets::tr(ui, "Restore Original Values")).clicked() {
             d.values.insert("restore".into(), json!(true));
         }
     }
