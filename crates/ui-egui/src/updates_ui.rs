@@ -169,7 +169,14 @@ fn outcome_notice(rt: &mut Runtime, outcome: gridcraft_update::helper::Outcome) 
         rt.completed = Some((format!("Grid {} 업데이트가 완료되었습니다.", outcome.version), None));
         None
     } else {
-        Some(("Grid 업데이트".into(), format!("업데이트를 설치하지 못했습니다. {}", outcome.message)))
+        Some((
+            "Grid 업데이트".into(),
+            format!(
+                "업데이트를 설치하지 못했습니다. {}\n\n계속 실패하면 릴리스에서 설치 파일을 받아 직접 설치하세요.\n{}",
+                outcome.message,
+                crate::UPDATE_APP.releases_url()
+            ),
+        ))
     }
 }
 
@@ -237,6 +244,15 @@ pub(crate) fn remember_restart_document(app: &mut SheetApp) {
 
 fn request_restart(app: &mut SheetApp, ctx: &egui::Context) {
     if app.updates_rt.ready.is_none() {
+        return;
+    }
+    // Quitting now would end in a refused install and no Grid at all. The restart prompt comes
+    // back when this message is closed.
+    if gridcraft_update::other_grid_running() {
+        app.message = Some((
+            "Grid 업데이트".into(),
+            "다른 Grid 창이 열려 있어 업데이트할 수 없습니다. 다른 창을 저장하고 모두 닫은 뒤 다시 시도하세요.".into(),
+        ));
         return;
     }
     begin_restart(app, ctx);

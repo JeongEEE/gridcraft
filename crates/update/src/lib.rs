@@ -24,6 +24,15 @@ pub const APP: craft_update::App = craft_update::App {
     ..craft_update::App::new("grid", "Grid", "Spreadsheets and data", manifest::REPOSITORY)
 };
 
+/// Whether another Grid process would make the update helper refuse to install. Only Windows
+/// starts one process per opened file.
+pub fn other_grid_running() -> bool {
+    #[cfg(windows)]
+    return windows::other_grid_running();
+    #[cfg(not(windows))]
+    false
+}
+
 /// Release builds pin this key in source. No environment variable may change an installed
 /// application's trust root. Empty means fail closed until the owner provisions their key.
 pub fn public_key() -> Result<Vec<u8>, String> {

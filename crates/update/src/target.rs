@@ -83,6 +83,17 @@ pub(crate) fn is_own_msi_product(name: &str, publisher: &str, product: &str) -> 
     name == super::APP.name && publisher == super::APP.developer && craft_update::msi_context::valid_product_code(product)
 }
 
+/// Whether `tasklist /NH /FO CSV` output lists a grid.exe other than `own`. With no match
+/// tasklist prints a localized sentence instead of rows.
+#[cfg(any(windows, test))]
+pub(crate) fn lists_other_grid(tasklist: &str, own: u32) -> bool {
+    tasklist.lines().any(|line| {
+        let mut fields = line.trim().trim_matches('"').split("\",\"");
+        fields.next().is_some_and(|name| name.eq_ignore_ascii_case("grid.exe"))
+            && fields.next().and_then(|pid| pid.parse::<u32>().ok()).is_some_and(|pid| pid != own)
+    })
+}
+
 /// `canonicalize` yields `\\?\` paths on Windows. msiexec opens such a package, but the
 /// Installer service then rejects its source folder (log note 1314) and exits with 1619.
 #[cfg(any(windows, test))]
@@ -104,6 +115,16 @@ pub(crate) fn msi_folder_argument(folder: &Path) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_another_grid_process_blocks_the_update_restart() {
+        let own = "\"grid.exe\",\"4120\",\"Console\",\"1\",\"210,004 K\"\r\n";
+        let other = "\"Grid.exe\",\"977\",\"Console\",\"1\",\"180,112 K\"\r\n";
+        assert!(!super::lists_other_grid(own, 4120));
+        assert!(super::lists_other_grid(&format!("{own}{other}"), 4120));
+        assert!(!super::lists_other_grid("정보: 지정된 조건에 부합하는 실행 중인 작업이 없습니다.\r\n", 4120));
+        assert!(!super::lists_other_grid("\"grid-cli.exe\",\"55\",\"Console\",\"1\",\"9,000 K\"", 4120));
+    }
+
     #[test]
     fn msi_directory_assignment_quotes_only_the_value_and_rejects_injected_properties() {
         use std::path::Path;
