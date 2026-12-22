@@ -229,10 +229,37 @@ pub(crate) fn record(target: &Target, outcome: &Outcome) {
 }
 
 pub fn take_outcome() -> Option<Outcome> {
-    let path = craft_update::Paths::for_app(&APP).ok()?.data.join("grid-update-result.json");
+    let paths = craft_update::Paths::for_app(&APP).ok()?;
+    let path = paths.data.join("grid-update-result.json");
     let bytes = read_small(&path, 16 * 1024).ok()?;
     let _ = std::fs::remove_file(path);
-    serde_json::from_slice(&bytes).ok()
+    let outcome: Outcome = serde_json::from_slice(&bytes).ok()?;
+    // A failed update keeps its folder: the installer log in it is the only evidence.
+    // With HEALTH_ENV the helper that started this process is still installing from its folder,
+    // and this outcome is an older update's. The next ordinary start cleans up both.
+    if outcome.success && std::env::var_os(HEALTH_ENV).is_none() {
+        std::thread::spawn(move || remove_finished(&paths.cache.join("grid-updates")));
+    }
+    Some(outcome)
+}
+
+/// Only a folder whose helper was launched is finished; one without a helper may still be downloading.
+fn remove_finished(updates: &Path) {
+    let Ok(entries) = std::fs::read_dir(updates) else { return };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let helper = dir.join(helper_name());
+        if entry.file_name().to_string_lossy().starts_with("grid-update-")
+            && entry.file_type().is_ok_and(|t| t.is_dir())
+            && helper.is_file()
+            // Windows refuses while the helper still runs. The folder then stays whole for the next update.
+            && std::fs::remove_file(&helper).is_ok()
+            && std::fs::remove_dir_all(&dir).is_err()
+        {
+            // A disk image may still be mounted inside. Keep the marker so the next update retries.
+            let _ = std::fs::write(&helper, []);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -287,6 +314,24 @@ mod tests {
         restart(&target, Some(&health), &[first.clone(), second.clone()]).unwrap();
         let received = std::fs::read_to_string(exe.with_file_name("Grid.args")).unwrap();
         assert_eq!(received, format!("{first}\n{second}\n"));
+    }
+    #[test]
+    fn cleanup_removes_finished_updates_but_not_downloads_or_other_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = |name: &str, file: &str| {
+            let dir = root.path().join(name);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join(file), "x").unwrap();
+            dir
+        };
+        let finished = folder("grid-update-old", helper_name());
+        std::fs::write(finished.join("grid.dmg"), "x").unwrap();
+        let downloading = folder("grid-update-new", "grid.dmg");
+        let other = folder("other", helper_name());
+        remove_finished(root.path());
+        assert!(!finished.exists());
+        assert!(downloading.join("grid.dmg").is_file());
+        assert!(other.join(helper_name()).is_file());
     }
     #[test]
     fn never_waits_for_itself_or_pid_zero() {
