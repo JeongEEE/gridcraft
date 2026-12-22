@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 
 from ds_store import DSStore
 from mac_alias import Alias, TargetInfo, VolumeInfo
@@ -29,7 +30,7 @@ WIDTH, HEIGHT = 660, 400  # window content, pt; the background's 1x size
 TITLE_BAR = 32
 ICON_SIZE = 128
 PALETTE = 16  # colours in background.tiff
-ICONS = {"Grid.app": (326, 205), "Applications": (574, 205)}
+ICONS = {"Grid.app": (326, 205), "응용 프로그램": (574, 205)}
 # A fixed date for the alias and the colour profile. Finder never matches it against the image
 # (each build is a new volume): it finds the background by volume name and path.
 FIXED_DATE = datetime.datetime(2026, 10, 8, tzinfo=datetime.timezone.utc)
@@ -144,7 +145,8 @@ def write_ds_store(out):
         }
         d["."]["vSrn"] = ("long", 1)
         for name, pos in ICONS.items():
-            d[name]["Iloc"] = pos
+            # HFS+ stores Hangul decomposed; Finder ignores the position of a composed name.
+            d[unicodedata.normalize("NFD", name)]["Iloc"] = pos
 
 
 def main():
